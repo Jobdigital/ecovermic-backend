@@ -167,16 +167,27 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
                         if (typeof message.token !== "string" || !permitted(message.token, message.deviceId)) {
                             return ws.close(1008, "Unauthorized");
                         }
-                        client = { socket: ws, id: message.deviceId, token: message.token };
+                        deviceId = message.deviceId;
+                        client = { socket: ws, id: deviceId, token: message.token };
                         clients.add(client);
-                        ws.send(JSON.stringify({ type: "status", online: devices.has(message.deviceId) }));
+                        ws.send(JSON.stringify({ type: "status", online: devices.has(deviceId) }));
                     }
                     authenticated = true;
                     clearTimeout(timer);
                     if (isDevice) ws.send(JSON.stringify({ type: "authenticated" }));
                     return;
                 }
-                if (!isDevice || devices.get(deviceId) !== ws || !readings(message)) {
+                if (!isDevice) {
+                    if (!record(message) || message.type !== "request") {
+                        return ws.close(1008, "Invalid message");
+                    }
+                    const deviceSocket = devices.get(deviceId);
+                    if (deviceSocket?.readyState === WebSocket.OPEN) {
+                        deviceSocket.send(JSON.stringify({ type: "request" }));
+                    }
+                    return;
+                }
+                if (devices.get(deviceId) !== ws || !readings(message)) {
                     return ws.close(1008, "Invalid message");
                 }
                 const now = Date.now();

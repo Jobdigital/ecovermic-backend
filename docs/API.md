@@ -182,6 +182,12 @@ valor bruto. Cada lectura válida recibida del dispositivo se guarda en la tabla
 únicamente variaciones importantes para no llenar la base de datos con
 cambios mínimos.
 
+Tras autenticarse, el cliente puede enviar `{"type":"request"}` para pedir al
+dispositivo una lectura actual sin esperar a la próxima variación. El servidor
+reenvía la solicitud al WebSocket del dispositivo; el firmware responde con un
+mensaje `readings` normal (que se guarda y se difunde a los clientes). Si el
+dispositivo está desconectado, la solicitud se ignora.
+
 ### Historial de lecturas
 
 * `GET /devices/:deviceId/readings`: requiere `Authorization: Bearer <token>`

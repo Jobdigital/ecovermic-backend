@@ -75,6 +75,9 @@ test("development telemetry authenticates devices and restricts account access",
         const online = nextMessage(client);
         client.send(JSON.stringify({ type: "auth", deviceId: id, token: signToken(1) }));
         assert.deepEqual(await online, { type: "status", online: true });
+        const requested = nextMessage(device);
+        client.send(JSON.stringify({ type: "request" }));
+        assert.deepEqual(await requested, { type: "request" });
         const received = nextMessage(client);
         device.send(JSON.stringify({ type: "readings", temperature: 28.2, humidity: 32, soilAdc: 4095 }));
         assert.deepEqual(await received, { type: "readings", temperature: 28.2, humidity: 32, soilAdc: 4095 });
