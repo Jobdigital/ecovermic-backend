@@ -82,6 +82,12 @@ test("development telemetry authenticates devices and restricts account access",
         const estimated = nextMessage(client);
         device.send(JSON.stringify({ type: "readings", temperature: 28.2, humidity: 32, soilAdc: 2000, soilMoisture: 50 }));
         assert.deepEqual(await estimated, { type: "readings", temperature: 28.2, humidity: 32, soilAdc: 2000, soilMoisture: 50 });
+        const stored = db.prepare("SELECT COUNT(*) AS count FROM sensor_readings").get() as { count: number };
+        assert.equal(stored.count, 2);
+        const latest = db.prepare(
+            "SELECT temperature, humidity, soil_adc, soil_moisture FROM sensor_readings ORDER BY id DESC LIMIT 1",
+        ).get() as { temperature: number; humidity: number; soil_adc: number; soil_moisture: number };
+        assert.deepEqual({ ...latest }, { temperature: 28.2, humidity: 32, soil_adc: 2000, soil_moisture: 50 });
         const offline = nextMessage(client);
         device.send(JSON.stringify({ type: "readings", temperature: 28, humidity: 32, soilAdc: 2000, soilMoisture: 101 }));
         assert.deepEqual(await offline, { type: "status", online: false });

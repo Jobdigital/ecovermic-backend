@@ -12,6 +12,7 @@ type DeviceReadings = {
     humidity: number | null;
     soilAdc: number | null;
     soilMoisture?: number | null;
+    ph?: number | null;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -27,7 +28,8 @@ function readings(value: unknown): value is DeviceReadings {
         within(value.temperature, -40, 80) && within(value.humidity, 0, 100) &&
         within(value.soilAdc, 0, 4095) && (value.soilAdc === null || Number.isInteger(value.soilAdc)) &&
         (!("soilMoisture" in value) ||
-            (within(value.soilMoisture, 0, 100) && (value.soilAdc !== null || value.soilMoisture === null)));
+            (within(value.soilMoisture, 0, 100) && (value.soilAdc !== null || value.soilMoisture === null))) &&
+        (!("ph" in value) || within(value.ph, 0, 14));
 }
 
 export function parseDevelopmentKeys(raw: string | undefined): Map<string, Buffer> {
@@ -75,6 +77,17 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
         device_id TEXT PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id)
     )`);
+    database.exec(`CREATE TABLE IF NOT EXISTS sensor_readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        temperature REAL,
+        humidity REAL,
+        soil_adc INTEGER,
+        soil_moisture REAL,
+        ph REAL
+    );
+    CREATE INDEX IF NOT EXISTS sensor_readings_device_id ON sensor_readings(device_id, id)`);
     const socketServer = new WebSocketServer({ noServer: true, maxPayload: 2048 });
     const devices = new Map<string, WebSocket>();
     const clients = new Set<{ socket: WebSocket; id: string; token: string }>();
@@ -109,7 +122,6 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
             let authenticated = false;
             let deviceId = "";
             let lastReading = 0;
-            let readingTimeout: NodeJS.Timeout | undefined;
             let client: { socket: WebSocket; id: string; token: string } | undefined;
             const timer = setTimeout(() => ws.close(1008, "Authentication timeout"), 10000);
             let alive = true;
@@ -122,7 +134,6 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
             ws.on("error", () => ws.terminate());
             ws.on("close", () => {
                 clearTimeout(timer);
-                clearTimeout(readingTimeout);
                 clearInterval(heartbeat);
                 if (client) clients.delete(client);
                 if (deviceId && devices.get(deviceId) === ws) {
@@ -151,7 +162,6 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
                         const previous = devices.get(deviceId);
                         devices.set(deviceId, ws);
                         if (previous) previous.close(1008, "Replaced");
-                        readingTimeout = setTimeout(() => ws.terminate(), 20000);
                         broadcast(deviceId, { type: "status", online: true });
                     } else {
                         if (typeof message.token !== "string" || !permitted(message.token, message.deviceId)) {
@@ -172,15 +182,32 @@ export function installDevelopmentTelemetry(server: Server, database: DatabaseSy
                 const now = Date.now();
                 if (now - lastReading < 1000) return ws.close(1008, "Rate limit");
                 lastReading = now;
-                clearTimeout(readingTimeout);
-                readingTimeout = setTimeout(() => ws.terminate(), 20000);
-                broadcast(deviceId, {
+                const payload = {
                     type: "readings",
                     temperature: message.temperature,
                     humidity: message.humidity,
                     soilAdc: message.soilAdc,
                     ...(message.soilMoisture !== undefined ? { soilMoisture: message.soilMoisture } : {}),
-                });
+                    ...(message.ph !== undefined ? { ph: message.ph } : {}),
+                };
+                try {
+                    database.prepare(`
+                        INSERT INTO sensor_readings
+                            (device_id, recorded_at, temperature, humidity, soil_adc, soil_moisture, ph)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    `).run(
+                        deviceId,
+                        new Date(now).toISOString(),
+                        message.temperature,
+                        message.humidity,
+                        message.soilAdc,
+                        message.soilMoisture ?? null,
+                        message.ph ?? null,
+                    );
+                } catch {
+                    console.error("No se pudo guardar la lectura de telemetría");
+                }
+                broadcast(deviceId, payload);
             });
         });
     });

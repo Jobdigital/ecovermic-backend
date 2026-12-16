@@ -5,6 +5,20 @@ import { verifyToken } from "#Application/auth";
 export function createDevicesRouter(database: DatabaseSync) {
     const router = Router();
 
+    database.exec(`
+        CREATE TABLE IF NOT EXISTS sensor_readings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            temperature REAL,
+            humidity REAL,
+            soil_adc INTEGER,
+            soil_moisture REAL,
+            ph REAL
+        );
+        CREATE INDEX IF NOT EXISTS sensor_readings_device_id ON sensor_readings(device_id, id);
+    `);
+
     router.use((req, res, next) => {
         const match = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") ?? "");
         const session = match ? verifyToken(match[1]) : null;
@@ -50,6 +64,35 @@ export function createDevicesRouter(database: DatabaseSync) {
                 .run(deviceId, res.locals.userId);
         }
         res.json({ deviceId, linked: true, mode: "development" });
+    });
+
+    router.get("/:deviceId/readings", (req, res, next) => {
+        try {
+            const deviceId = req.params.deviceId;
+            if (typeof deviceId !== "string" || !/^[0-9A-F]{12}$/.test(deviceId)) {
+                res.status(400).json({ error: { code: "INVALID_DEVICE_ID", message: "ID de dispositivo inválido" } });
+                return;
+            }
+            const owned = database.prepare(
+                "SELECT 1 FROM dev_device_links WHERE device_id = ? AND user_id = ?",
+            ).get(deviceId, res.locals.userId);
+            if (!owned) {
+                res.status(404).json({ error: { code: "DEVICE_NOT_FOUND", message: "Dispositivo no encontrado" } });
+                return;
+            }
+            const rows = database.prepare(`
+                SELECT recorded_at AS recordedAt, temperature, humidity,
+                       soil_adc AS soilAdc, soil_moisture AS soilMoisture, ph
+                FROM sensor_readings
+                WHERE device_id = ?
+                ORDER BY id DESC
+                LIMIT 200
+            `).all(deviceId);
+            rows.reverse();
+            res.json({ deviceId, readings: rows });
+        } catch (error) {
+            next(error);
+        }
     });
 
     router.get("/", (_req, res) => {

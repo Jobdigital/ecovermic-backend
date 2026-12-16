@@ -79,6 +79,73 @@ o desvinculación. La consulta solo refleja estos registros de desarrollo, no un
 registro de dispositivos de producción. No envíes credenciales ni tokens a los
 logs.
 
+## Configuración de la compostera y registro de residuos
+
+Las rutas `/waste/...` requieren `Authorization: Bearer <token>` de una cuenta
+confirmada y deben consumirse por HTTPS. Cada cuenta solo puede consultar y
+modificar su propia configuración y sus propios registros.
+
+### Formas de compostera y sectores
+
+| `shape` | Sectores válidos |
+|---|---|
+| `rectangle` | 1 a 6 |
+| `square` | 1 a 4 |
+| `circle` | 1 a 4 |
+
+* `GET /waste/settings` devuelve
+  `{"settings":{"shape":"circle","liters":40.2}}` o `{"settings":null}` si la
+  cuenta todavía no configuró su compostera. `liters` puede ser `null`.
+* `PUT /waste/settings` recibe `shape` (obligatorio) y `liters` (capacidad útil
+  en litros, número finito mayor que cero). Si `liters` se omite o es `null`, se
+  conserva la capacidad guardada previamente, de modo que cambiar la forma no
+  borra el volumen útil. Devuelve `{"settings":{"shape":"...","liters":...}}`.
+  Responde `400 INVALID_BODY` si el cuerpo no es un objeto o
+  `400 VALIDATION_ERROR` con `SHAPE_INVALID` o `LITERS_INVALID` en `fields`.
+
+### Registros de residuos
+
+* `GET /waste/records` devuelve `{"records":[...]}` con los registros de la
+  cuenta ordenados del más reciente al más antiguo. Cada registro tiene la
+  forma que consume la app:
+
+```json
+{
+  "id": 12,
+  "categories": ["Frutas", "Café"],
+  "grams": 650.5,
+  "measured": true,
+  "date": "2026-12-15T20:10:41.123456",
+  "note": "Cáscaras de banana",
+  "shape": "rectangle",
+  "sectors": [1, 3]
+}
+```
+
+* `POST /waste/records` recibe los mismos campos sin `id` y responde
+  `201 Created` con `{"record":{...}}` incluyendo el `id` asignado. Reglas:
+  - `categories`: arreglo no vacío de hasta 20 cadenas no vacías de hasta 80
+    caracteres; se recortan espacios y se eliminan duplicados conservando el
+    orden.
+  - `grams`: número finito mayor que cero.
+  - `measured`: booleano (`true` si se pesó, `false` si es estimado).
+  - `date`: cadena ISO 8601 válida (fecha o fecha y hora, con o sin zona
+    horaria); se guarda y devuelve tal como se envió.
+  - `note`: cadena opcional de hasta 300 caracteres; se recortan los extremos.
+  - `shape`: `rectangle`, `square` o `circle`.
+  - `sectors`: arreglo no vacío de enteros únicos dentro del rango de la forma;
+    se devuelve ordenado de menor a mayor.
+
+  Los errores de validación responden `400 VALIDATION_ERROR` con
+  `CATEGORIES_INVALID`, `GRAMS_INVALID`, `MEASURED_INVALID`, `DATE_INVALID`,
+  `NOTE_INVALID`, `SHAPE_INVALID` o `SECTORS_INVALID` en `fields`. Un cuerpo que
+  no sea objeto recibe `400 INVALID_BODY`.
+
+Sin token válido o con cuenta no confirmada, todas estas rutas responden
+`401 UNAUTHORIZED`. Los datos se guardan en las tablas `composter_settings` y
+`waste_records`; eliminar o editar registros existentes no está implementado
+todavía.
+
 ## Telemetría WebSocket (solo desarrollo)
 
 Esta función está desactivada por defecto y no es apta para producción. El QR
@@ -107,10 +174,41 @@ Esta reconfirmación no añade prueba de posesión.
 
 El servidor transmite `{"type":"status","online":true|false}` y
 `{"type":"readings","temperature":28.2,"humidity":32,"soilAdc":2000,"soilMoisture":50}`.
-El firmware anterior puede omitir `soilMoisture`. Una lectura no disponible
-se representa como `null`; `soilMoisture` es una estimación relativa sin
-calibrar y `soilAdc` conserva el valor bruto. No se almacenan ni se reproducen
-lecturas anteriores.
+El firmware anterior puede omitir `soilMoisture`; también se acepta `ph`
+opcional (`0` a `14`). Una lectura no disponible se representa como `null`;
+`soilMoisture` es una estimación relativa sin calibrar y `soilAdc` conserva el
+valor bruto. Cada lectura válida recibida del dispositivo se guarda en la tabla
+`sensor_readings` con la marca de tiempo del servidor; el firmware envía
+únicamente variaciones importantes para no llenar la base de datos con
+cambios mínimos.
+
+### Historial de lecturas
+
+* `GET /devices/:deviceId/readings`: requiere `Authorization: Bearer <token>`
+  de una cuenta confirmada. El dispositivo debe estar vinculado a esa cuenta;
+  el ID tiene el formato de 12 hexadecimales mayúsculos. Devuelve las últimas
+  200 lecturas guardadas en orden cronológico ascendente:
+
+```json
+{
+  "deviceId": "F4E065A84320",
+  "readings": [
+    {
+      "recordedAt": "2026-12-15T20:00:00.000Z",
+      "temperature": 24.5,
+      "humidity": 58,
+      "soilAdc": 2000,
+      "soilMoisture": 50,
+      "ph": null
+    }
+  ]
+}
+```
+
+  Responde `400 INVALID_DEVICE_ID` si el ID no es válido, `404 DEVICE_NOT_FOUND`
+  si el dispositivo no pertenece a la cuenta y `401 UNAUTHORIZED` sin sesión.
+  La aplicación filtra valores nulos o en cero antes de mostrar las gráficas.
+
 El proxy HTTPS/WSS debe permitir WebSocket y proteger la conexión hasta el
 backend; el certificado del túnel no autentica por sí mismo al dispositivo.
 
@@ -445,7 +543,7 @@ La aplicación carga `.env` con `process.loadEnvFile()` y requiere que exista el
 - El backend actual no registra consentimientos, versiones de términos ni el país completo: el perfil solo recibe la clave de país y un teléfono de 10 dígitos, sin longitud variable por país.
 - La recuperación de contraseña y la limitación de intentos de inicio de sesión no están implementadas. La limitación documentada corresponde únicamente al código de confirmación.
 - Las contraseñas se almacenan con scrypt y sal; la documentación funcional recomienda Argon2id o bcrypt.
-- Dispositivos, residuos, entregas de humus, billetera, recompensas y canjes todavía no cuentan con endpoints ni tablas en este backend.
+- Dispositivos, configuración de compostera, registros de residuos e historial de lecturas de sensores ya tienen endpoints y tablas. Entregas de humus, billetera, recompensas y canjes todavía no cuentan con endpoints ni tablas en este backend. El diagnóstico de sensores se calcula en la app a partir de las lecturas; el backend guarda las lecturas históricas enviadas por el dispositivo, pero no diagnósticos calculados.
 
 ## Modelo de datos (SQLite, `ecovermic.db`)
 
@@ -453,6 +551,10 @@ La aplicación carga `.env` con `process.loadEnvFile()` y requiere que exista el
 - **`pending_registrations`**: `email` (clave), `password_hash`, `token_hash`, `expires_at`.
 - **`pending_email_changes`**: solicitud de cambio de correo, código hasheado, caducidad e intentos.
 - **`profile_password_attempts`**: límite temporal de intentos de contraseña para cambiar el correo.
+- **`composter_settings`**: `user_id` (clave), `shape`, `liters`, `updated_at`.
+- **`waste_records`**: `id`, `user_id`, `categories` (arreglo JSON), `grams`, `measured`, `recorded_at`, `note`, `shape`, `sectors` (arreglo JSON), `created_at`.
+- **`dev_device_links`** y **`dev_telemetry_links`**: vínculos de desarrollo para dispositivos y su telemetría.
+- **`sensor_readings`**: `id`, `device_id`, `recorded_at`, `temperature`, `humidity`, `soil_adc`, `soil_moisture`, `ph`. Guarda las lecturas recibidas por telemetría para el historial.
 
 El token de registro se almacena como hash SHA-256. El código de confirmación se almacena como hash SHA-256 de `correo_normalizado:código`, no en texto plano.
 

@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 
 const requestFields = [
     "email", "password", "registrationToken", "name", "age", "gender", "countryCode", "phone", "code", "deviceId",
+    "shape", "liters", "categories", "grams", "measured", "date", "note", "sectors",
 ] as const;
 const endpoints = new Set([
     "/users/register", "/users/register/profile", "/users/confirm", "/users/confirm/resend", "/users/login",
     "/devices/claim", "/devices",
     "/users/profile", "/users/profile/email/request", "/users/profile/email/confirm",
+    "/waste/settings", "/waste/records",
 ]);
 const hidden = "[oculto]";
 
@@ -84,7 +86,7 @@ export const logHttp: RequestHandler = (req, res, next) => {
 
     res.json = function (body: unknown) {
         if (typeof req.route?.path === "string") {
-            route = `${req.baseUrl === "/users" || req.baseUrl === "/devices" ? req.baseUrl : ""}${req.route.path}`;
+            route = `${req.baseUrl === "/users" || req.baseUrl === "/devices" || req.baseUrl === "/waste" ? req.baseUrl : ""}${req.route.path}`;
         }
         result = responseSummary(body);
         return json.call(this, body);

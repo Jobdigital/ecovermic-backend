@@ -4,6 +4,7 @@ import usersRouter from "#Routes/users";
 import { logHttp } from "#Infrastructure/http-logging";
 import { db } from "#Infrastructure/database";
 import { createDevicesRouter } from "#Routes/devices";
+import { createWasteRouter } from "#Routes/waste";
 import { installDevelopmentTelemetry, loadDevelopmentKeys } from "#Application/telemetry";
 
 process.loadEnvFile();
@@ -18,6 +19,7 @@ app.use(logHttp);
 app.use(express.json());
 app.use("/users", usersRouter);
 app.use("/devices", createDevicesRouter(db));
+app.use("/waste", createWasteRouter(db));
 
 app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) return next(err);
